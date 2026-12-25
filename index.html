@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Escape The Group</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#120d17;color:#f4eddf;font:16px/1.4 -apple-system,system-ui,sans-serif}
+body.playing{overflow:hidden;position:fixed;inset:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#menu{max-width:460px;margin:0 auto;padding:calc(20px + env(safe-area-inset-top)) 16px 32px}
+h1{margin:0 0 12px;font-size:30px;color:#f0c75e}
+button,input{font:inherit;border-radius:12px;border:1px solid #5a4a68;background:#2a2033;color:inherit;padding:12px;min-height:46px}
+input{width:100%;background:#1c1524}
+#chars{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px}
+.pick{display:flex;align-items:center;gap:8px}.pick i{width:18px;height:18px;border-radius:50%}
+.on{border-color:#f0c75e!important;box-shadow:0 0 0 2px #f0c75e}
+.wide{width:100%;margin-top:8px}.main{background:#f0c75e;color:#24170a;font-weight:700}
+.row{display:flex;gap:8px;margin-top:8px}.row input{text-transform:uppercase}
+#msg{min-height:1.4em;color:#ffb199}
+details{margin-top:8px;color:#c9bed3}summary{padding:8px 0}
+#game{display:none;position:fixed;inset:0}body.playing #game{display:block}body.playing #menu{display:none}
+#view{width:100%;height:100%;display:block;touch-action:none}
+#tags span{position:absolute;transform:translate(-50%,-100%);background:#000a;padding:1px 8px;border-radius:8px;font-size:13px;pointer-events:none;white-space:nowrap}
+#top{position:absolute;top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;gap:8px;align-items:center}
+#top b{background:#000a;border-radius:10px;padding:8px 10px;letter-spacing:2px}#top span{flex:1}
+#net{position:absolute;top:calc(64px + env(safe-area-inset-top));width:100%;text-align:center;color:#ffd27a;pointer-events:none}
+#stick{position:absolute;left:calc(18px + env(safe-area-inset-left));bottom:calc(24px + env(safe-area-inset-bottom));width:124px;height:124px;border-radius:50%;background:#fff2;border:2px solid #fff5;touch-action:none}
+#knob{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:#fffc;pointer-events:none}
+.act{position:absolute;right:calc(20px + env(safe-area-inset-right));width:76px;height:76px;border-radius:50%;background:#fff3;border:2px solid #fff7;font-weight:700;touch-action:none}
+#jump{bottom:calc(32px + env(safe-area-inset-bottom))}#run{bottom:calc(122px + env(safe-area-inset-bottom))}
+</style></head><body>
+<div id="menu">
+ <h1>Escape The Group</h1>
+ <div id="chars"></div>
+ <button id="solo" class="wide">Practice alone</button>
+ <button id="create" class="wide main">Create room</button>
+ <div class="row"><input id="code" maxlength="5" placeholder="Room code" autocapitalize="characters" autocomplete="off"><button id="join">Join</button></div>
+ <p id="msg" role="status"></p>
+ <details id="setup" open><summary>Online setup (host, once)</summary>
+  <input id="db" placeholder="Firebase database link" autocapitalize="off" autocomplete="off" spellcheck="false">
+  <p>Friends who open your invite link get this filled in for them.</p></details>
+</div>
+<div id="game">
+ <canvas id="view"></canvas><div id="tags"></div>
+ <div id="top"><b id="roomcode"></b><b id="count"></b><span></span><button id="invite">Invite</button><button id="leave">Leave</button></div>
+ <div id="net"></div>
+ <div id="stick"><div id="knob"></div></div>
+ <button id="run" class="act">Run</button><button id="jump" class="act">Jump</button>
+</div>
+<script>
+const CHARACTERS=[
+ {"id":"c1","name":"Ibrahim","ability":"Explorer","skin":"#c98e68","hair":"curls","hairColor":"#1d1512","mustache":true,"beard":false,"smile":false,"shirt":"#1f8a8a","pants":"#27346b"},
+ {"id":"c2","name":"Karim","ability":"Detective","skin":"#d8a079","hair":"fringe","hairColor":"#3b261a","mustache":false,"beard":false,"smile":true,"shirt":"#b52a22","pants":"#2e3440"},
+ {"id":"c3","name":"Guest 3","ability":"","guest":true,"shirt":"#8a63c9"},
+ {"id":"c4","name":"Guest 4","ability":"","guest":true,"shirt":"#d98a2b"},
+ {"id":"c5","name":"Guest 5","ability":"","guest":true,"shirt":"#3f9b4f"},
+ {"id":"c6","name":"Guest 6","ability":"","guest":true,"shirt":"#d4578f"},
+ {"id":"c7","name":"Guest 7","ability":"","guest":true,"shirt":"#4a78d0"}
+]
+;
+const LEVEL={
+ "name":"Mansion Hall",
+ "half":{"x":9,"z":11},
+ "wallHeight":5,
+ "spawns":[[-3,6],[-2,6],[-1,6],[0,6],[1,6],[2,6],[3,6]],
+ "boxes":[
+  {"p":[-6,0.5,2],"s":[2.4,1,1.2],"c":"#6b3f26","solid":true},
+  {"p":[6,0.4,-1],"s":[2,0.8,2],"c":"#7a4a2b","solid":true},
+  {"p":[6,1.1,-1],"s":[1,0.6,1],"c":"#8a5a34","solid":true},
+  {"p":[-7.8,1.5,-6],"s":[1.2,3,4],"c":"#4a2c1d","solid":true},
+  {"p":[7.8,0.6,6],"s":[1.4,1.2,3],"c":"#6e2233","solid":true},
+  {"p":[-4,1.6,-7],"s":[0.8,3.2,0.8],"c":"#b9a98c","solid":true},
+  {"p":[4,1.6,-7],"s":[0.8,3.2,0.8],"c":"#b9a98c","solid":true},
+  {"p":[0,0.02,0],"s":[5,0.04,10],"c":"#7d2630"},
+  {"p":[0,1.8,-10.9],"s":[2.8,3.6,0.2],"c":"#3a2015"},
+  {"p":[0.9,1.7,-10.75],"s":[0.2,0.2,0.1],"c":"#e8c65a"},
+  {"p":[-5,3,-10.9],"s":[2,1.4,0.1],"c":"#c59a3c"},
+  {"p":[-5,3,-10.82],"s":[1.7,1.1,0.1],"c":"#2c4a5e"},
+  {"p":[5,3,-10.9],"s":[2,1.4,0.1],"c":"#c59a3c"},
+  {"p":[5,3,-10.82],"s":[1.7,1.1,0.1],"c":"#3e5a3a"}
+ ]
+}
+;
+// Tiny WebGL renderer: lit boxes and spheres, no libraries.
+const M = {
+  ident: () => [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],
+  mul(a,b){const o=new Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];return o;},
+  move:(x,y,z)=>[1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1],
+  scale:(x,y,z)=>[x,0,0,0, 0,y,0,0, 0,0,z,0, 0,0,0,1],
+  rx:a=>{const c=Math.cos(a),s=Math.sin(a);return [1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1];},
+  ry:a=>{const c=Math.cos(a),s=Math.sin(a);return [c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1];},
+  persp(fov,asp,n,f){const t=1/Math.tan(fov/2);return [t/asp,0,0,0, 0,t,0,0, 0,0,(f+n)/(n-f),-1, 0,0,2*f*n/(n-f),0];},
+  look(e,t){let z=[e[0]-t[0],e[1]-t[1],e[2]-t[2]];const n=v=>{const l=Math.hypot(...v)||1;return v.map(q=>q/l);};z=n(z);
+    const x=n([z[2],0,-z[0]]),y=[z[1]*x[2]-z[2]*x[1],z[2]*x[0]-z[0]*x[2],z[0]*x[1]-z[1]*x[0]],d=v=>-(v[0]*e[0]+v[1]*e[1]+v[2]*e[2]);
+    return [x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0, d(x),d(y),d(z),1];}
+};
+const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
+
+function createRenderer(canvas){
+  const gl = canvas.getContext('webgl',{antialias:true,powerPreference:'high-performance'});
+  if(!gl) return null;
+  const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(o));return o;};
+  const pr=gl.createProgram();
+  gl.attachShader(pr,sh(gl.VERTEX_SHADER,`attribute vec3 p,n;uniform mat4 vp,m;uniform vec3 s;varying vec3 vn,w;
+    void main(){vec4 wp=m*vec4(p*s,1.);w=wp.xyz;vn=mat3(m)*(n/s);gl_Position=vp*wp;}`));
+  gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,`precision mediump float;uniform vec3 c;varying vec3 vn,w;
+    void main(){vec3 N=normalize(vn);float d=max(dot(N,normalize(vec3(.35,.8,.5))),0.);
+    vec3 col=c*(.48+.18*N.y+.5*d);
+    float lamp=max(0.,1.-distance(w,vec3(0.,4.,-6.))/11.);col+=c*vec3(.35,.22,.05)*lamp;
+    gl_FragColor=vec4(col,1.);}`));
+  gl.linkProgram(pr);gl.useProgram(pr);
+  const loc={p:gl.getAttribLocation(pr,'p'),n:gl.getAttribLocation(pr,'n')};
+  for(const k of ['vp','m','s','c']) loc[k]=gl.getUniformLocation(pr,k);
+  gl.enableVertexAttribArray(loc.p);gl.enableVertexAttribArray(loc.n);gl.enable(gl.DEPTH_TEST);
+
+  function mesh(v,i){const vb=gl.createBuffer(),ib=gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(v),gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(i),gl.STATIC_DRAW);
+    return {vb,ib,n:i.length};}
+  // unit box
+  const bv=[],bi=[];
+  [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]].forEach((n,f)=>{
+    const u=[n[1],n[2],n[0]],v=[n[1]*u[2]-n[2]*u[1],n[2]*u[0]-n[0]*u[2],n[0]*u[1]-n[1]*u[0]];
+    for(const [a,b] of [[-1,-1],[1,-1],[1,1],[-1,1]]) bv.push(...[0,1,2].map(k=>(n[k]+a*u[k]+b*v[k])/2),...n);
+    bi.push(f*4,f*4+1,f*4+2,f*4,f*4+2,f*4+3);
+  });
+  // unit sphere (diameter 1)
+  const sv=[],si=[],R=10,C=14;
+  for(let r=0;r<=R;r++)for(let c=0;c<=C;c++){const a=Math.PI*r/R,b=2*Math.PI*c/C,n=[Math.sin(a)*Math.cos(b),Math.cos(a),Math.sin(a)*Math.sin(b)];sv.push(n[0]/2,n[1]/2,n[2]/2,...n);}
+  for(let r=0;r<R;r++)for(let c=0;c<C;c++){const a=r*(C+1)+c,b=a+C+1;si.push(a,a+1,b,b,a+1,b+1);}
+  const meshes={box:mesh(bv,bi),ball:mesh(sv,si)};
+  let bound=null;
+  return {
+    begin(vp,w,h){gl.viewport(0,0,w,h);gl.clearColor(.07,.05,.09,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniformMatrix4fv(loc.vp,false,vp);bound=null;},
+    draw(kind,m,size,color){const g=meshes[kind];
+      if(bound!==g){bound=g;gl.bindBuffer(gl.ARRAY_BUFFER,g.vb);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,g.ib);
+        gl.vertexAttribPointer(loc.p,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(loc.n,3,gl.FLOAT,false,24,12);}
+      gl.uniformMatrix4fv(loc.m,false,m);gl.uniform3fv(loc.s,size);gl.uniform3fv(loc.c,color);gl.drawElements(gl.TRIANGLES,g.n,gl.UNSIGNED_SHORT,0);}
+  };
+}
+
+// Builds and animates a character from its entry in characters.json.
+function drawCharacter(R, def, x, y, z, yaw, speed, phase, air){
+  const root = M.mul(M.move(x,y,z), M.ry(yaw));
+  const part=(kind,px,py,pz,sx,sy,sz,col,base=root)=>R.draw(kind,M.mul(base,M.move(px,py,pz)),[sx,sy,sz],hex(col));
+  const swing = air ? 0.6 : Math.sin(phase)*Math.min(1,speed/3)*0.8;
+  const skin = def.skin||'#cfcfd6', pants=def.pants||'#444a55';
+  R.draw('ball',M.mul(M.move(x,0.03,z),M.ident()),[0.8,0.02,0.8],[0.08,0.05,0.05]);
+  for(const s of [-1,1]){
+    const leg=M.mul(root,M.mul(M.move(s*0.16,0.72,0),M.rx(s*swing)));
+    part('box',0,-0.32,0,0.24,0.66,0.26,pants,leg);
+    part('box',0,-0.66,0.05,0.26,0.14,0.38,'#22222a',leg);
+    const arm=M.mul(root,M.mul(M.move(s*0.43,1.32,0),M.rx(air?-2.4:-s*swing)));
+    part('box',0,-0.14,0,0.19,0.3,0.22,def.shirt,arm);
+    part('box',0,-0.43,0,0.15,0.34,0.17,skin,arm);
+    part('ball',0,-0.64,0,0.18,0.18,0.18,skin,arm);
+  }
+  part('box',0,1.07,0,0.66,0.72,0.38,def.shirt);
+  part('box',0,1.47,0,0.18,0.14,0.18,skin);
+  const head=M.mul(root,M.move(0,1.86+(speed<0.1?Math.sin(phase)*0.012:0),0));
+  part('ball',0,0,0,0.72,0.8,0.7,skin,head);
+  if(def.guest){ for(const s of [-1,1]) part('ball',s*0.13,0.04,0.33,0.09,0.09,0.05,'#222228',head); return; }
+  const hc=def.hairColor;
+  for(const s of [-1,1]){
+    part('ball',s*0.13,0.03,0.32,0.13,0.09,0.07,'#ffffff',head);
+    part('ball',s*0.13,0.03,0.355,0.065,0.065,0.04,'#2a1a10',head);
+    part('box',s*0.14,0.125,0.335,0.18,0.05,0.05,hc,head);
+    part('ball',s*0.36,0,0,0.1,0.18,0.12,skin,head);
+  }
+  part('ball',0,-0.07,0.36,0.1,0.15,0.11,skin,head);
+  part('box',0,-0.21,0.31,def.smile?0.17:0.15,0.035,0.05,'#8e3f3c',head);
+  if(def.smile) for(const s of [-1,1]) part('box',s*0.095,-0.19,0.3,0.04,0.04,0.05,'#8e3f3c',head);
+  if(def.mustache) part('box',0,-0.165,0.335,0.19,0.025,0.04,'#5a4134',head);
+  part('ball',0,0.2,-0.07,0.76,0.52,0.72,hc,head);
+  if(def.hair==='curls'){
+    for(let i=0;i<26;i++){const a=i*2.4,r=0.09+0.27*((i*7)%11)/11;
+      part('ball',Math.cos(a)*r,0.43-r*r*0.9,Math.sin(a)*r-0.02,0.19,0.18,0.19,hc,head);}
+    for(let i=-2;i<=2;i++) part('ball',i*0.11,0.25+(i&1)*0.03,0.29,0.15,0.14,0.13,hc,head);
+  } else {
+    part('ball',0,0.3,0.02,0.74,0.34,0.7,hc,head);
+    for(let i=-2;i<=2;i++) part('box',i*0.11,0.27+i*0.014,0.315,0.13,0.14,0.07,hc,head);
+  }
+}
+
+// Rooms over Firebase Realtime Database REST + streaming. One record per character slot,
+// so the database itself guarantees unique characters and at most 7 players.
+const STALE_MS = 12000;
+const NetCode = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), n => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n % 32]).join('');
+
+function cleanDbUrl(text){
+  try{ const u=new URL(text.trim());
+    const ok = (u.protocol==='https:' && /\.(firebaseio\.com|firebasedatabase\.app)$/.test(u.hostname)) || u.hostname==='127.0.0.1';
+    return ok ? u.origin : null;
+  }catch(e){ return null; }
+}
+
+function createRoomClient(db, code){
+  const url = p => `${db}/rooms/${code}${p}.json`;
+  async function req(method,p,body,extra){
+    const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),7000);
+    try{
+      const r=await fetch(url(p),{method,body:body===undefined?undefined:JSON.stringify(body),signal:ctl.signal,...extra});
+      if(!r.ok){const e=new Error('HTTP '+r.status);e.status=r.status;throw e;}
+      return await r.json();
+    } finally { clearTimeout(timer); }
+  }
+  const state={players:{},serverNow:0};
+  let stream=null;
+  function apply(path,data,merge){
+    const keys=path.split('/').filter(Boolean);
+    const room={p:state.players};
+    if(!keys.length){ if(merge){for(const k in data) apply('/'+k,data[k],false);return;} room.p=(data&&data.p)||{}; }
+    else{ let o=room; for(const k of keys.slice(0,-1)) o=o[k]||(o[k]={});
+      const last=keys[keys.length-1];
+      if(merge&&data) o[last]=Object.assign(o[last]||{},data); else if(data===null) delete o[last]; else o[last]=data; }
+    state.players=room.p||{};
+    for(const s in state.players) state.serverNow=Math.max(state.serverNow,state.players[s].t||0);
+  }
+  return {
+    code,
+    create:()=>req('PUT','/meta',{created:{'.sv':'timestamp'}}),
+    read:()=>req('GET',''),
+    claim:(slot,rec)=>req('PUT','/p/'+slot,{...rec,t:{'.sv':'timestamp'}}),
+    listen(onStatus){
+      stream=new EventSource(url(''));
+      const on=merge=>e=>{const m=JSON.parse(e.data);apply(m.path,m.data,merge);onStatus(true);};
+      stream.addEventListener('put',on(false));
+      stream.addEventListener('patch',on(true));
+      stream.onerror=()=>onStatus(false);
+    },
+    // Players who have not written recently count as gone.
+    active(){const out={};for(const s in state.players){const p=state.players[s];if(p&&state.serverNow-p.t<STALE_MS)out[s]=p;}return out;},
+    leave(slot){ if(stream)stream.close(); return fetch(url('/p/'+slot),{method:'DELETE',keepalive:true}).catch(()=>{}); }
+  };
+}
+
+const $ = id => document.getElementById(id);
+const canvas=$('view'), R=createRenderer(canvas);
+if(!R) $('msg').textContent='This browser could not start 3D graphics.';
+const store={get(k){try{return localStorage.getItem(k)||'';}catch(e){return '';}},set(k,v){try{localStorage.setItem(k,v);}catch(e){}}};
+const myId=Array.from(crypto.getRandomValues(new Uint8Array(8)),b=>b.toString(16).padStart(2,'0')).join('');
+let chosen='c1', net=null, playing=false;
+const me={x:0,y:0,z:6,vy:0,yaw:Math.PI,speed:0,phase:0};
+const cam={yaw:0,pitch:0.32,dist:6.2};
+const others={};
+const input={x:0,y:0,run:false,jump:false,keys:{}};
+
+/* ---------- menu ---------- */
+const params=new URLSearchParams(location.search);
+$('db').value=cleanDbUrl(params.get('db')||store.get('db'))||'';
+$('code').value=(params.get('room')||'').toUpperCase().slice(0,5);
+if($('db').value) $('setup').open=false;
+for(const c of CHARACTERS){
+  const b=document.createElement('button'); b.className='pick'; b.dataset.id=c.id;
+  b.innerHTML=`<i style="background:${c.shirt}"></i>`; b.append(c.name);
+  b.onclick=()=>{chosen=c.id;document.querySelectorAll('.pick').forEach(e=>e.classList.toggle('on',e.dataset.id===chosen));};
+  $('chars').append(b);
+}
+$('chars').firstChild.click();
+const say=t=>{$('msg').textContent=t;};
+
+function spawn(){const s=LEVEL.spawns[CHARACTERS.findIndex(c=>c.id===chosen)];Object.assign(me,{x:s[0],z:s[1],y:0,vy:0,yaw:Math.PI});cam.yaw=0;
+  for(const k in others) delete others[k];}
+function enterGame(){playing=true;document.body.classList.add('playing');resize();}
+function record(){return {id:myId,x:+me.x.toFixed(2),y:+me.y.toFixed(2),z:+me.z.toFixed(2),r:+me.yaw.toFixed(2),v:+me.speed.toFixed(1)};}
+
+async function online(create){
+  const db=cleanDbUrl($('db').value);
+  if(!db){$('setup').open=true;return say('Paste your Firebase database link first (see Online setup).');}
+  const code=create?NetCode():$('code').value.trim().toUpperCase();
+  if(code.length!==5) return say('Room codes have 5 characters.');
+  $('create').disabled=$('join').disabled=true; say('Connecting…');
+  const client=createRoomClient(db,code);
+  try{
+    if(create) await client.create();
+    else{const room=await client.read(); if(!room||!room.meta) throw new Error('No room with that code.');}
+    spawn();
+    try{ await client.claim(chosen,record()); }
+    catch(e){ if(e.status===401||e.status===403) throw new Error('That character is taken. Pick another one.'); throw e; }
+    store.set('db',db); net=client;
+    client.listen(ok=>{$('net').textContent=ok?'':'Reconnecting…';});
+    $('roomcode').textContent=code; $('invite').hidden=false; enterGame(); sendLoop(client);
+  }catch(e){ say(e.status||e.name==='AbortError'||e.name==='TypeError'?'Could not reach the database. Check the link, the rules and your internet.':e.message); }
+  $('create').disabled=$('join').disabled=false;
+}
+async function sendLoop(client){
+  while(net===client){
+    const started=performance.now();
+    try{ await client.claim(chosen,record()); }
+    catch(e){
+      if((e.status===401||e.status===403)&&net===client){ quit(false); return say('Your character was taken while you were away. Pick another and rejoin.'); }
+      $('net').textContent='Reconnecting…';
+    }
+    await new Promise(r=>setTimeout(r,Math.max(0,100-(performance.now()-started))));
+  }
+}
+function quit(release=true){
+  if(net){const n=net;net=null;if(release)n.leave(chosen);}
+  playing=false;document.body.classList.remove('playing');say('');$('net').textContent='';
+}
+$('create').onclick=()=>online(true);
+$('join').onclick=()=>online(false);
+$('solo').onclick=()=>{spawn();$('roomcode').textContent='Practice';$('invite').hidden=true;enterGame();};
+$('leave').onclick=()=>quit();
+$('invite').onclick=async()=>{
+  const link=`${location.origin}${location.pathname}?room=${net.code}&db=${encodeURIComponent(cleanDbUrl($('db').value))}`;
+  try{ if(navigator.share) await navigator.share({title:'Escape The Group',text:'Join my room '+net.code,url:link});
+       else{await navigator.clipboard.writeText(link);$('invite').textContent='Copied';} }catch(e){}
+};
+addEventListener('pagehide',()=>{if(net)net.leave(chosen);});
+
+/* ---------- controls ---------- */
+const stick=$('stick'),knob=$('knob'); let stickId=null,lookId=null,lx=0,ly=0;
+function moveStick(e){const r=stick.getBoundingClientRect();let dx=(e.clientX-r.left-r.width/2)/(r.width/2),dy=(e.clientY-r.top-r.height/2)/(r.height/2);
+  const l=Math.hypot(dx,dy);if(l>1){dx/=l;dy/=l;}input.x=dx;input.y=dy;knob.style.transform=`translate(${dx*36}px,${dy*36}px)`;}
+function endStick(){stickId=null;input.x=input.y=0;knob.style.transform='';}
+stick.onpointerdown=e=>{stickId=e.pointerId;stick.setPointerCapture(e.pointerId);moveStick(e);};
+stick.onpointermove=e=>{if(e.pointerId===stickId)moveStick(e);};
+stick.onpointerup=stick.onpointercancel=endStick;
+canvas.onpointerdown=e=>{lookId=e.pointerId;lx=e.clientX;ly=e.clientY;canvas.setPointerCapture(e.pointerId);};
+canvas.onpointermove=e=>{if(e.pointerId!==lookId)return;cam.yaw-=(e.clientX-lx)*0.008;cam.pitch=Math.min(1,Math.max(0.05,cam.pitch+(e.clientY-ly)*0.005));lx=e.clientX;ly=e.clientY;};
+canvas.onpointerup=canvas.onpointercancel=()=>{lookId=null;};
+$('jump').onpointerdown=e=>{e.preventDefault();input.jump=true;};
+$('run').onpointerdown=e=>{e.preventDefault();input.run=!input.run;$('run').classList.toggle('on',input.run);};
+addEventListener('keydown',e=>{input.keys[e.code]=true;if(e.code==='Space')input.jump=true;});
+addEventListener('keyup',e=>{input.keys[e.code]=false;});
+for(const ev of ['gesturestart','dblclick','contextmenu']) document.addEventListener(ev,e=>{if(playing)e.preventDefault();});
+
+/* ---------- simulation ---------- */
+const RAD=0.34;
+function blocked(x,y,z){return LEVEL.boxes.some(b=>b.solid&&Math.abs(x-b.p[0])<b.s[0]/2+RAD&&Math.abs(z-b.p[2])<b.s[2]/2+RAD&&y<b.p[1]+b.s[1]/2-0.05&&y+2>b.p[1]-b.s[1]/2);}
+function floorAt(x,y,z){let f=0;for(const b of LEVEL.boxes){const top=b.p[1]+b.s[1]/2;
+  if(b.solid&&Math.abs(x-b.p[0])<b.s[0]/2+RAD&&Math.abs(z-b.p[2])<b.s[2]/2+RAD&&top<=y+0.06)f=Math.max(f,top);}return f;}
+function step(dt){
+  const k=input.keys;
+  let ix=input.x+(k.KeyD?1:0)-(k.KeyA?1:0), iy=input.y+(k.KeyS?1:0)-(k.KeyW?1:0);
+  const l=Math.min(1,Math.hypot(ix,iy));
+  const sp=l>0.12?l*(input.run||k.ShiftLeft?6.2:3.4):0;
+  if(sp){
+    const s=Math.sin(cam.yaw),c=Math.cos(cam.yaw),dx=ix*c+iy*s,dz=-ix*s+iy*c,n=Math.hypot(dx,dz);
+    const nx=Math.max(-LEVEL.half.x+RAD,Math.min(LEVEL.half.x-RAD,me.x+dx/n*sp*dt));
+    const nz=Math.max(-LEVEL.half.z+RAD,Math.min(LEVEL.half.z-RAD,me.z+dz/n*sp*dt));
+    if(!blocked(nx,me.y,me.z))me.x=nx;
+    if(!blocked(me.x,me.y,nz))me.z=nz;
+    let d=Math.atan2(dx,dz)-me.yaw;d=Math.atan2(Math.sin(d),Math.cos(d));me.yaw+=d*Math.min(1,dt*14);
+  }
+  me.speed=sp;me.phase+=dt*(sp?sp*2.6:2);
+  const floor=floorAt(me.x,me.y,me.z);
+  if(input.jump&&me.y<=floor+0.01)me.vy=6.4;
+  input.jump=false;
+  me.vy-=18*dt;me.y+=me.vy*dt;
+  if(me.y<=floor){me.y=floor;me.vy=0;}
+}
+function updateOthers(dt){
+  const act=net?net.active():{};
+  for(const s in others) if(!act[s]||s===chosen) delete others[s];
+  for(const s in act){ if(s===chosen)continue; const p=act[s];
+    const o=others[s]||(others[s]={x:p.x,y:p.y,z:p.z,yaw:p.r,phase:0});
+    const a=1-Math.exp(-dt*12);o.x+=(p.x-o.x)*a;o.y+=(p.y-o.y)*a;o.z+=(p.z-o.z)*a;
+    let d=p.r-o.yaw;o.yaw+=Math.atan2(Math.sin(d),Math.cos(d))*a;o.speed=p.v;o.phase+=dt*(p.v?p.v*2.6:2);
+  }
+}
+
+/* ---------- drawing ---------- */
+function resize(){const d=Math.min(devicePixelRatio||1,1.5);canvas.width=Math.round(canvas.clientWidth*d);canvas.height=Math.round(canvas.clientHeight*d);}
+addEventListener('resize',resize);
+const at=(x,y,z)=>M.move(x,y,z);
+function draw(){
+  const W=canvas.width,H=canvas.height,asp=W/H||1;
+  const dist=asp<1?cam.dist+1:cam.dist;
+  const target=[me.x,me.y+1.5,me.z];
+  const eye=[target[0]+Math.sin(cam.yaw)*Math.cos(cam.pitch)*dist, target[1]+Math.sin(cam.pitch)*dist, target[2]+Math.cos(cam.yaw)*Math.cos(cam.pitch)*dist];
+  eye[0]=Math.max(-LEVEL.half.x+0.3,Math.min(LEVEL.half.x-0.3,eye[0]));
+  eye[2]=Math.max(-LEVEL.half.z+0.3,Math.min(LEVEL.half.z-0.3,eye[2]));
+  R.begin(M.mul(M.persp(asp<1?1.15:0.9,asp,0.1,60),M.look(eye,target)),W,H);
+  const hx=LEVEL.half.x,hz=LEVEL.half.z,h=LEVEL.wallHeight;
+  for(let i=-hx+1;i<hx;i+=2)for(let j=-hz+1;j<hz;j+=2) R.draw('box',at(i,-0.1,j),[2,0.2,2],hex((Math.round((i+j)/2)&1)?'#8a6546':'#7a573c'));
+  R.draw('box',at(0,h/2,-hz-0.2),[2*hx,h,0.4],hex('#4d5a52'));R.draw('box',at(0,h/2,hz+0.2),[2*hx,h,0.4],hex('#4d5a52'));
+  R.draw('box',at(-hx-0.2,h/2,0),[0.4,h,2*hz],hex('#57655c'));R.draw('box',at(hx+0.2,h/2,0),[0.4,h,2*hz],hex('#57655c'));
+  for(const b of LEVEL.boxes) R.draw('box',at(...b.p),b.s,hex(b.c));
+  const def=id=>CHARACTERS.find(c=>c.id===id);
+  drawCharacter(R,def(chosen),me.x,me.y,me.z,me.yaw,me.speed,me.phase,me.y>floorAt(me.x,me.y,me.z)+0.05);
+  const vp=M.mul(M.persp(asp<1?1.15:0.9,asp,0.1,60),M.look(eye,target));
+  for(const s in others){const o=others[s];drawCharacter(R,def(s),o.x,o.y,o.z,o.yaw,o.speed,o.phase,o.y>floorAt(o.x,o.y,o.z)+0.05);}
+  // name tags
+  const tags=$('tags'),list=[[chosen,me],...Object.entries(others)];
+  while(tags.children.length<list.length)tags.append(document.createElement('span'));
+  [...tags.children].forEach((el,i)=>{const e=list[i];if(!e){el.hidden=true;return;}
+    const [id,o]=e,w=[o.x,o.y+2.55,o.z,1],c=[0,1,2,3].map(r=>vp[r]*w[0]+vp[4+r]*w[1]+vp[8+r]*w[2]+vp[12+r]);
+    el.hidden=c[3]<=0;el.textContent=def(id).name;
+    el.style.left=(c[0]/c[3]+1)*50+'%';el.style.top=(1-c[1]/c[3])*50+'%';});
+  $('count').textContent=list.length+'/7';
+}
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(0.05,(now-last)/1000);last=now;
+  if(playing&&R){step(dt);updateOthers(dt);draw();}
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+</script></body></html>
